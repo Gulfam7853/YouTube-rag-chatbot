@@ -37,11 +37,15 @@
       button { padding: 11px 14px; color: #fff; background: #635bff; border: 0; border-radius: 9px; cursor: pointer; font-weight: 650; }
       button:hover { background: #7770ff; }
       button:disabled { opacity: .6; cursor: wait; }
+      button.secondary { margin-top: 12px; background: #2a3550; }
+      button.secondary:hover { background: #3a4869; }
       .form-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
       #status { min-height: 24px; margin: 10px 0 0; color: #b7c2d8; }
       #status.error { color: #ff9a9a; }
       .help-text { margin: 8px 0 0; color: #a7b0c5; line-height: 1.45; }
       .transcript-label { margin-top: 16px; }
+      #demo-transcript { margin: 14px 0; padding: 12px; background: #111827; border-radius: 9px; color: #d5dded; }
+      #demo-transcript summary { cursor: pointer; font-weight: 650; }
       .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 20px; align-items: start; }
       .panel { min-height: 210px; }
       #player { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 9px; background: #0c111b; }
@@ -82,6 +86,8 @@
           placeholder="If automatic transcript fetching fails, paste the video's transcript here."
         ></textarea>
         <p class="help-text">On YouTube, open the video menu, choose “Show transcript,” then copy and paste its text here.</p>
+        <button id="demo-button" class="secondary" type="button">Try sample demo</button>
+        <p class="help-text">The sample demo uses built-in content and does not need model or database credentials.</p>
         <p id="status" role="status" aria-live="polite"></p>
       </form>
 
@@ -89,6 +95,10 @@
         <section class="panel">
           <h2>Video</h2>
           <p id="video-placeholder" class="muted">Load a video to display it here.</p>
+          <details id="demo-transcript" hidden>
+            <summary>Sample transcript</summary>
+            <p id="demo-transcript-content"></p>
+          </details>
           <iframe id="player" title="YouTube video player" hidden allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
           <div class="actions">
             <button type="button" data-task="summary">Generate summary</button>
@@ -111,13 +121,55 @@
           </form>
         </section>
       </div>
-      <footer>Powered by Ollama-compatible models and Supabase pgvector.</footer>
+      <footer>
+        Live indexing uses Ollama-compatible models and Supabase pgvector.
+        The sample demo uses prewritten responses.
+      </footer>
     </main>
     <script>
       let videoId = null;
+      let demoMode = false;
       const statusNode = document.querySelector("#status");
       const analysisNode = document.querySelector("#analysis");
       const messagesNode = document.querySelector("#messages");
+      const demoTranscript =
+        "Urban trees cool cities by blocking direct sunlight and releasing water vapor through transpiration. " +
+        "Shade can lower surface temperatures, while evapotranspiration cools the surrounding air. " +
+        "Planting trees is most effective in neighborhoods with low canopy cover, but maintenance and water availability matter. " +
+        "A diverse mix of native species is more resilient to pests and heat than a single-species planting.";
+      const demoAnalyses = {
+        summary:
+          "Urban trees reduce heat through shade and evapotranspiration. Planting helps most in neighborhoods with little tree cover, while maintenance, water access, and species diversity affect long-term success.",
+        questions:
+          "1. How do trees cool nearby areas?\n" +
+          "2. Which neighborhoods benefit most from additional tree cover?\n" +
+          "3. Why can a diverse mix of native species be more resilient?",
+        mcq:
+          "1. What process releases water vapor from leaves?\n" +
+          "A) Erosion  B) Transpiration  C) Condensation  D) Runoff\n" +
+          "Answer: B) Transpiration\n\n" +
+          "2. Where is tree planting described as most effective?\n" +
+          "A) Areas with low canopy cover  B) Areas with dense forests\n" +
+          "C) Only near rivers  D) Only in parks\n" +
+          "Answer: A) Areas with low canopy cover"
+      };
+
+      function getDemoAnswer(question) {
+        const normalized = question.toLowerCase();
+        if (normalized.includes("transpiration") || normalized.includes("water")) {
+          return "The sample transcript says trees release water vapor through transpiration; evapotranspiration helps cool the surrounding air.";
+        }
+        if (normalized.includes("shade") || normalized.includes("cool") || normalized.includes("heat")) {
+          return "The sample transcript says trees provide shade that can lower surface temperatures and release water vapor that cools the air.";
+        }
+        if (normalized.includes("where") || normalized.includes("neighborhood") || normalized.includes("canopy")) {
+          return "The sample transcript says planting is most effective in neighborhoods with low canopy cover.";
+        }
+        if (normalized.includes("species") || normalized.includes("native") || normalized.includes("diverse")) {
+          return "The sample transcript says a diverse mix of native species is more resilient to pests and heat than a single-species planting.";
+        }
+        return "The sample transcript is about how urban trees cool cities and how planting location, maintenance, water, and species diversity affect results. Try asking about shade, transpiration, neighborhoods, or species.";
+      }
 
       async function callApi(path, body) {
         const response = await fetch(path, {
@@ -140,8 +192,41 @@
         messagesNode.scrollTop = messagesNode.scrollHeight;
       }
 
+      document.querySelector("#demo-button").addEventListener("click", () => {
+        demoMode = true;
+        videoId = "demo";
+        document.querySelector("#player").hidden = true;
+        document.querySelector("#player").removeAttribute("src");
+        document.querySelector("#video-placeholder").textContent =
+          "Sample demo mode; no live YouTube video is loaded.";
+        document.querySelector("#video-placeholder").hidden = false;
+        document.querySelector("#chat-placeholder").hidden = true;
+        document.querySelector("#demo-transcript-content").textContent = demoTranscript;
+        document.querySelector("#demo-transcript").hidden = false;
+        document.querySelector("#demo-transcript").open = true;
+        messagesNode.replaceChildren();
+        analysisNode.textContent = "";
+        statusNode.className = "";
+        statusNode.textContent =
+          "Sample demo ready. Replies are prewritten and no external services are used.";
+      });
+
       document.querySelector("#video-form").addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (demoMode) {
+          videoId = null;
+          document.querySelector("#player").hidden = true;
+          document.querySelector("#video-placeholder").textContent =
+            "Load a video to display it here.";
+          document.querySelector("#video-placeholder").hidden = false;
+          document.querySelector("#chat-placeholder").textContent =
+            "Index a video to start chatting.";
+          document.querySelector("#chat-placeholder").hidden = false;
+          messagesNode.replaceChildren();
+          analysisNode.textContent = "";
+        }
+        demoMode = false;
+        document.querySelector("#demo-transcript").hidden = true;
         const button = document.querySelector("#load-button");
         button.disabled = true;
         statusNode.className = "";
@@ -185,8 +270,15 @@
         input.value = "";
         button.disabled = true;
         try {
-          const result = await callApi("/api/chat", { video_id: videoId, question });
-          addMessage("assistant", result.answer);
+          if (demoMode) {
+            addMessage("assistant", getDemoAnswer(question));
+          } else {
+            const result = await callApi("/api/chat", {
+              video_id: videoId,
+              question
+            });
+            addMessage("assistant", result.answer);
+          }
         } catch (error) {
           addMessage("assistant", `Error: ${error.message}`);
         } finally {
@@ -204,6 +296,10 @@
           button.disabled = true;
           analysisNode.textContent = "Generating...";
           try {
+            if (demoMode) {
+              analysisNode.textContent = demoAnalyses[button.dataset.task];
+              return;
+            }
             const result = await callApi("/api/analyze", {
               video_id: videoId,
               task: button.dataset.task,

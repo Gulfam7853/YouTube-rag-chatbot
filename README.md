@@ -6,6 +6,14 @@ This project has two ways to run:
   model endpoint, and Supabase pgvector storage.
 - **Local:** the original Streamlit UI with local Ollama and ChromaDB.
 
+## Public demo
+
+Open [the Vercel demo](https://youtube-rag-chatbot-drab.vercel.app/) and select
+**Try sample demo**. It uses a built-in sample transcript and prewritten
+responses, so it works without configuring Ollama or Supabase. It demonstrates
+the interface only; live video indexing requires the hosted services described
+below.
+
 ## Deploy to Vercel
 
 Vercel cannot reach Ollama running on your computer, and its function
