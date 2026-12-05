@@ -6,24 +6,16 @@ This project has two ways to run:
   model endpoint, and Supabase pgvector storage.
 - **Local:** the original Streamlit UI with local Ollama and ChromaDB.
 
-## Public demo
-
-Open [the Vercel demo](https://youtube-rag-chatbot-drab.vercel.app/) and select
-**Try sample demo**. It uses a built-in sample transcript and prewritten
-responses, so it works without configuring Ollama or Supabase. It demonstrates
-the interface only; live video indexing requires the hosted services described
-below.
-
 ## Deploy to Vercel
 
 Vercel cannot reach Ollama running on your computer, and its function
 filesystem is not persistent. The deployed app therefore requires an
 Ollama-compatible endpoint reachable over HTTPS and a Supabase project.
 YouTube may block transcript requests from Vercel's cloud IPs. If automatic
-retrieval fails, open the video on YouTube, choose **Show transcript**, and
-paste the transcript into the optional field in the app. Pasted transcripts
-are indexed without timestamp metadata. Avoid using account cookies or proxy
-services to bypass YouTube's restrictions.
+retrieval fails, API clients can supply transcript text in the optional
+`transcript` field to `POST /api/index`. Supplied text has no timestamp
+metadata. Avoid using account cookies or proxy services to bypass YouTube's
+restrictions.
 
 1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql)
    in its SQL editor.
