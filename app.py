@@ -1,4 +1,5 @@
 import os
+import textwrap
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -28,6 +29,7 @@ SUPABASE_TIMEOUT = (10, 30)
 EMBEDDING_BATCH_SIZE = 32
 INSERT_BATCH_SIZE = 50
 MAX_VIDEO_CHUNKS = 500
+MAX_TRANSCRIPT_CHARACTERS = 300_000
 EMBEDDING_DIMENSION = int(os.getenv("EMBEDDING_DIMENSION", "768"))
 
 app = FastAPI(title="YouTube AI Assistant")
@@ -35,6 +37,10 @@ app = FastAPI(title="YouTube AI Assistant")
 
 class IndexRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
+    transcript: str | None = Field(
+        default=None,
+        max_length=MAX_TRANSCRIPT_CHARACTERS,
+    )
 
 
 class ChatRequest(BaseModel):
@@ -63,6 +69,17 @@ def _validated_video_id(value: str) -> str:
         return extract_video_id(value)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _manual_transcript_segments(text: str) -> list[dict]:
+    normalized_text = " ".join(text.split())
+    if not normalized_text:
+        raise ValueError("Pasted transcript must not be empty.")
+
+    return [
+        {"text": segment, "start": -1.0, "duration": 0.0}
+        for segment in textwrap.wrap(normalized_text, width=200)
+    ]
 
 
 def _ollama_post(endpoint: str, payload: dict) -> dict:
@@ -197,10 +214,15 @@ def _format_context(chunks: list[dict], max_chars: int = 6000) -> str:
     entries = []
     used = 0
     for chunk in chunks:
-        entry = (
-            f"[{float(chunk['start_time']):.1f}s - "
-            f"{float(chunk['end_time']):.1f}s] {chunk['content']}"
-        )
+        start_time = float(chunk["start_time"])
+        end_time = float(chunk["end_time"])
+        if start_time < 0 or end_time < 0:
+            entry = chunk["content"]
+        else:
+            entry = (
+                f"[{start_time:.1f}s - "
+                f"{end_time:.1f}s] {chunk['content']}"
+            )
         remaining = max_chars - used
         if remaining <= 0:
             break
@@ -239,11 +261,30 @@ def _chat_completion(system_prompt: str, user_prompt: str) -> str:
 
 @app.post("/api/index")
 def index_video(request: IndexRequest):
+    using_pasted_transcript = bool(
+        request.transcript and request.transcript.strip()
+    )
     try:
         video_id = extract_video_id(request.url)
-        transcript = fetch_transcript(video_id)
-    except (ValueError, RuntimeError) as error:
+        if using_pasted_transcript:
+            transcript = {
+                "language": "provided",
+                "transcript": _manual_transcript_segments(request.transcript),
+            }
+        else:
+            transcript = fetch_transcript(video_id)
+    except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Automatic transcript retrieval failed. YouTube may block "
+                "requests from Vercel. Open the video on YouTube, choose "
+                "\"Show transcript\", copy the transcript, paste it into the "
+                "optional transcript field, and try again."
+            ),
+        ) from error
 
     chunks = create_chunks(
         transcript_segments=transcript["transcript"],
@@ -297,6 +338,7 @@ def index_video(request: IndexRequest):
     return {
         "video_id": video_id,
         "language": transcript.get("language", "unknown"),
+        "source": "pasted" if using_pasted_transcript else "youtube",
         "chunks_created": len(chunks),
         "status": "success",
     }
@@ -328,7 +370,8 @@ def chat_with_video(request: ChatRequest):
     context = _format_context(matches)
     answer = _chat_completion(
         "Answer using only the supplied transcript context. "
-        "Include relevant timestamps when helpful. If the context does not "
+        "Include relevant timestamps when the context contains them; do not "
+        "invent timestamps. If the context does not "
         "contain the answer, say the transcript does not mention it.",
         f"TRANSCRIPT CONTEXT:\n{context}\n\nQUESTION:\n{question}",
     )

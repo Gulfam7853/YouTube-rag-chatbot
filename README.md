@@ -11,6 +11,11 @@ This project has two ways to run:
 Vercel cannot reach Ollama running on your computer, and its function
 filesystem is not persistent. The deployed app therefore requires an
 Ollama-compatible endpoint reachable over HTTPS and a Supabase project.
+YouTube may block transcript requests from Vercel's cloud IPs. If automatic
+retrieval fails, open the video on YouTube, choose **Show transcript**, and
+paste the transcript into the optional field in the app. Pasted transcripts
+are indexed without timestamp metadata. Avoid using account cookies or proxy
+services to bypass YouTube's restrictions.
 
 1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql)
    in its SQL editor.

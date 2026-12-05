@@ -23,12 +23,25 @@
       label { display: block; margin-bottom: 8px; font-weight: 650; }
       input, button { font: inherit; }
       input { width: 100%; padding: 12px 14px; color: #eef2ff; background: #111827; border: 1px solid #3b4860; border-radius: 9px; }
+      textarea {
+        width: 100%;
+        min-height: 130px;
+        padding: 12px 14px;
+        color: #eef2ff;
+        background: #111827;
+        border: 1px solid #3b4860;
+        border-radius: 9px;
+        font: inherit;
+        resize: vertical;
+      }
       button { padding: 11px 14px; color: #fff; background: #635bff; border: 0; border-radius: 9px; cursor: pointer; font-weight: 650; }
       button:hover { background: #7770ff; }
       button:disabled { opacity: .6; cursor: wait; }
       .form-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
       #status { min-height: 24px; margin: 10px 0 0; color: #b7c2d8; }
       #status.error { color: #ff9a9a; }
+      .help-text { margin: 8px 0 0; color: #a7b0c5; line-height: 1.45; }
+      .transcript-label { margin-top: 16px; }
       .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 20px; align-items: start; }
       .panel { min-height: 210px; }
       #player { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 9px; background: #0c111b; }
@@ -62,6 +75,13 @@
           <input id="video-url" type="url" required maxlength="2048" placeholder="https://www.youtube.com/watch?v=...">
           <button id="load-button" type="submit">Load and index video</button>
         </div>
+        <label class="transcript-label" for="transcript">Transcript (optional)</label>
+        <textarea
+          id="transcript"
+          maxlength="300000"
+          placeholder="If automatic transcript fetching fails, paste the video's transcript here."
+        ></textarea>
+        <p class="help-text">On YouTube, open the video menu, choose “Show transcript,” then copy and paste its text here.</p>
         <p id="status" role="status" aria-live="polite"></p>
       </form>
 
@@ -125,12 +145,16 @@
         const button = document.querySelector("#load-button");
         button.disabled = true;
         statusNode.className = "";
-        statusNode.textContent = "Fetching transcript and indexing it. This may take a little while...";
+        statusNode.textContent =
+          "Fetching or preparing the transcript and indexing it. This may take a little while...";
         analysisNode.textContent = "";
         try {
-          const result = await callApi("/api/index", {
+          const request = {
             url: document.querySelector("#video-url").value.trim()
-          });
+          };
+          const transcript = document.querySelector("#transcript").value.trim();
+          if (transcript) request.transcript = transcript;
+          const result = await callApi("/api/index", request);
           videoId = result.video_id;
           const player = document.querySelector("#player");
           player.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}`;
@@ -138,7 +162,10 @@
           document.querySelector("#video-placeholder").hidden = true;
           document.querySelector("#chat-placeholder").hidden = true;
           messagesNode.replaceChildren();
-          statusNode.textContent = `Indexed ${result.chunks_created} transcript chunks (${result.language || "unknown"}).`;
+          const source = result.source === "pasted"
+            ? "pasted transcript"
+            : `${result.language || "unknown"} transcript`;
+          statusNode.textContent = `Indexed ${result.chunks_created} chunks (${source}).`;
         } catch (error) {
           statusNode.className = "error";
           statusNode.textContent = error.message;
