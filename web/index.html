@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101522">
+    <title>YouTube AI Assistant</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #101522;
+        color: #eef2ff;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; }
+      main { width: min(1120px, calc(100% - 32px)); margin: 0 auto; padding: 38px 0 56px; }
+      h1 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.4rem); }
+      h2 { margin: 0 0 16px; font-size: 1.15rem; }
+      header p, .muted { color: #a7b0c5; }
+      header p { margin: 8px 0 26px; }
+      form, .panel { background: #1a2233; border: 1px solid #2b354b; border-radius: 14px; padding: 18px; }
+      label { display: block; margin-bottom: 8px; font-weight: 650; }
+      input, button { font: inherit; }
+      input { width: 100%; padding: 12px 14px; color: #eef2ff; background: #111827; border: 1px solid #3b4860; border-radius: 9px; }
+      button { padding: 11px 14px; color: #fff; background: #635bff; border: 0; border-radius: 9px; cursor: pointer; font-weight: 650; }
+      button:hover { background: #7770ff; }
+      button:disabled { opacity: .6; cursor: wait; }
+      .form-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+      #status { min-height: 24px; margin: 10px 0 0; color: #b7c2d8; }
+      #status.error { color: #ff9a9a; }
+      .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 20px; align-items: start; }
+      .panel { min-height: 210px; }
+      #player { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 9px; background: #0c111b; }
+      .actions { display: grid; gap: 8px; margin-top: 18px; }
+      .actions button { width: 100%; text-align: left; background: #2a3550; }
+      .actions button:hover { background: #3a4869; }
+      #analysis { white-space: pre-wrap; line-height: 1.55; margin: 16px 0 0; }
+      #messages { display: grid; gap: 10px; max-height: 390px; overflow-y: auto; margin-bottom: 14px; }
+      .message { padding: 11px 13px; border-radius: 10px; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+      .message.user { background: #2b3650; }
+      .message.assistant { background: #111827; }
+      #chat-form { padding: 0; border: 0; background: transparent; }
+      footer { margin-top: 20px; color: #8792aa; font-size: .9rem; }
+      @media (max-width: 760px) {
+        main { padding-top: 26px; }
+        .columns { grid-template-columns: 1fr; }
+        .form-row { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>YouTube AI Assistant</h1>
+        <p>Load a video transcript, ask questions, and generate study material.</p>
+      </header>
+
+      <form id="video-form">
+        <label for="video-url">YouTube video URL</label>
+        <div class="form-row">
+          <input id="video-url" type="url" required maxlength="2048" placeholder="https://www.youtube.com/watch?v=...">
+          <button id="load-button" type="submit">Load and index video</button>
+        </div>
+        <p id="status" role="status" aria-live="polite"></p>
+      </form>
+
+      <div class="columns">
+        <section class="panel">
+          <h2>Video</h2>
+          <p id="video-placeholder" class="muted">Load a video to display it here.</p>
+          <iframe id="player" title="YouTube video player" hidden allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+          <div class="actions">
+            <button type="button" data-task="summary">Generate summary</button>
+            <button type="button" data-task="questions">Generate important questions</button>
+            <button type="button" data-task="mcq">Generate 5 MCQs</button>
+          </div>
+          <p id="analysis" aria-live="polite"></p>
+        </section>
+
+        <section class="panel">
+          <h2>Chat with video</h2>
+          <p id="chat-placeholder" class="muted">Index a video to start chatting.</p>
+          <div id="messages" aria-live="polite"></div>
+          <form id="chat-form">
+            <label for="question">Your question</label>
+            <div class="form-row">
+              <input id="question" type="text" maxlength="2000" placeholder="Ask about the video..." required>
+              <button id="ask-button" type="submit">Ask</button>
+            </div>
+          </form>
+        </section>
+      </div>
+      <footer>Powered by Ollama-compatible models and Supabase pgvector.</footer>
+    </main>
+    <script>
+      let videoId = null;
+      const statusNode = document.querySelector("#status");
+      const analysisNode = document.querySelector("#analysis");
+      const messagesNode = document.querySelector("#messages");
+
+      async function callApi(path, body) {
+        const response = await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.detail || `Request failed (${response.status}).`);
+        }
+        return data;
+      }
+
+      function addMessage(role, text) {
+        const message = document.createElement("div");
+        message.className = `message ${role}`;
+        message.textContent = text;
+        messagesNode.append(message);
+        messagesNode.scrollTop = messagesNode.scrollHeight;
+      }
+
+      document.querySelector("#video-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = document.querySelector("#load-button");
+        button.disabled = true;
+        statusNode.className = "";
+        statusNode.textContent = "Fetching transcript and indexing it. This may take a little while...";
+        analysisNode.textContent = "";
+        try {
+          const result = await callApi("/api/index", {
+            url: document.querySelector("#video-url").value.trim()
+          });
+          videoId = result.video_id;
+          const player = document.querySelector("#player");
+          player.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}`;
+          player.hidden = false;
+          document.querySelector("#video-placeholder").hidden = true;
+          document.querySelector("#chat-placeholder").hidden = true;
+          messagesNode.replaceChildren();
+          statusNode.textContent = `Indexed ${result.chunks_created} transcript chunks (${result.language || "unknown"}).`;
+        } catch (error) {
+          statusNode.className = "error";
+          statusNode.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      document.querySelector("#chat-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!videoId) return;
+        const input = document.querySelector("#question");
+        const button = document.querySelector("#ask-button");
+        const question = input.value.trim();
+        if (!question) return;
+        addMessage("user", question);
+        input.value = "";
+        button.disabled = true;
+        try {
+          const result = await callApi("/api/chat", { video_id: videoId, question });
+          addMessage("assistant", result.answer);
+        } catch (error) {
+          addMessage("assistant", `Error: ${error.message}`);
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      document.querySelectorAll("[data-task]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          if (!videoId) {
+            statusNode.className = "error";
+            statusNode.textContent = "Load and index a video first.";
+            return;
+          }
+          button.disabled = true;
+          analysisNode.textContent = "Generating...";
+          try {
+            const result = await callApi("/api/analyze", {
+              video_id: videoId,
+              task: button.dataset.task,
+              count: 5
+            });
+            analysisNode.textContent = result.analysis;
+          } catch (error) {
+            analysisNode.textContent = `Error: ${error.message}`;
+          } finally {
+            button.disabled = false;
+          }
+        });
+      });
+    </script>
+  </body>
+</html>
